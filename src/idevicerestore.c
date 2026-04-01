@@ -343,6 +343,35 @@ static void irecv_event_cb(const irecv_device_event_t* event, void *userdata)
 	}
 }
 
+static int wait_for_device_to_enter_restore_mode(struct idevicerestore_client_t* client, unsigned int timeout_ms)
+{
+	const unsigned int poll_interval_ms = 1000;
+
+	/* Apple Silicon restore devices can show up on usbmux before restored is ready. */
+	while (client->mode != MODE_RESTORE && !(client->flags & FLAG_QUIT) && timeout_ms > 0) {
+		unsigned int wait_ms = (timeout_ms > poll_interval_ms) ? poll_interval_ms : timeout_ms;
+		int restore_ready = 0;
+		cond_wait_timeout(&client->device_event_cond, &client->device_event_mutex, wait_ms);
+		timeout_ms -= wait_ms;
+
+		if (client->mode == MODE_RESTORE || (client->flags & FLAG_QUIT)) {
+			break;
+		}
+
+		mutex_unlock(&client->device_event_mutex);
+		restore_ready = (client->ecid != 0 && restore_check_mode(client) == 0);
+		mutex_lock(&client->device_event_mutex);
+
+		if (restore_ready) {
+			client->mode = MODE_RESTORE;
+			logger(LL_DEBUG, "%s: detected restore mode while polling usbmux devices\n", __func__);
+			break;
+		}
+	}
+
+	return (client->mode == MODE_RESTORE) ? 0 : -1;
+}
+
 int build_identity_check_components_in_ipsw(plist_t build_identity, ipsw_archive_t ipsw);
 
 int idevicerestore_start(struct idevicerestore_client_t* client)
@@ -1525,8 +1554,7 @@ int idevicerestore_start(struct idevicerestore_client_t* client)
 	if (client->mode != MODE_RESTORE) {
 		mutex_lock(&client->device_event_mutex);
 		logger(LL_INFO, "Waiting for device to enter restore mode...\n");
-		cond_wait_timeout(&client->device_event_cond, &client->device_event_mutex, 300000);
-		if (client->mode != MODE_RESTORE || (client->flags & FLAG_QUIT)) {
+		if (wait_for_device_to_enter_restore_mode(client, 300000) < 0 || (client->flags & FLAG_QUIT)) {
 			mutex_unlock(&client->device_event_mutex);
 			logger(LL_ERROR, "Device failed to enter restore mode.\n");
 			if (client->mode == MODE_UNKNOWN) {

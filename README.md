@@ -5,6 +5,8 @@
 ![](https://github.com/libimobiledevice/idevicerestore/actions/workflows/build.yml/badge.svg)
 
 ## Table of Contents
+- [Mac Restore Fork](#mac-restore-fork)
+- [Testing Scripts](#testing-scripts)
 - [Features](#features)
 - [Building](#building)
   - [Prerequisites](#prerequisites)
@@ -18,6 +20,54 @@
 - [Links](#links)
 - [License](#license)
 - [Credits](#credits)
+
+## Mac Restore Fork
+
+This fork tracks upstream `idevicerestore` and carries a small Apple Silicon
+Mac restore handoff patch set aimed at issue patterns like:
+
+- `RestoreKernelCache` finishes, then `Device failed to enter restore mode.`
+- the target falls back from recovery/restore handoff to DFU
+- the restore device appears on USB before `com.apple.mobile.restored` is fully ready
+
+The current fork-specific changes are:
+
+- poll usbmux devices during the existing restore-mode wait instead of relying
+  only on a single add event
+- increase the macOS DFU/recovery reconnect budget from 10 seconds to
+  60 seconds by default
+- allow timeout experiments with
+  `IDEVICERESTORE_DFU_RECONNECT_TIMEOUT_MS=<milliseconds>`
+
+This is meant to improve the early handoff class of failures. It does not claim
+to solve later-stage stalls such as protected filesystem creation.
+
+## Testing Scripts
+
+This repo includes helper scripts for reproducible testing:
+
+- `scripts/build-prefix.sh`
+  builds the full libimobiledevice stack into an isolated prefix without
+  replacing system packages
+- `scripts/use-prefix.sh`
+  exports `PATH`, `PKG_CONFIG_PATH`, and `LD_LIBRARY_PATH` for a built prefix
+- `scripts/build-container.sh`
+  builds a container image using upstream dependencies and the current repo for
+  `idevicerestore`
+- `scripts/run-hostmux-restore.sh`
+  runs the containerized restore flow while reusing the host `usbmuxd` socket
+
+Quick start:
+
+```bash
+# Build an isolated prefix under ~/.local/idevicerestoremacfix
+./scripts/build-prefix.sh
+source ./scripts/use-prefix.sh
+
+# Or build a container image for restore testing
+./scripts/build-container.sh
+./scripts/run-hostmux-restore.sh /absolute/path/to/UniversalMac_Restore.ipsw -d -e
+```
 
 ## Features
 

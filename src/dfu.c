@@ -41,6 +41,22 @@ static int dfu_progress_callback(irecv_client_t client, const irecv_event_t* eve
 	return 0;
 }
 
+static unsigned int dfu_reconnect_timeout_ms(struct idevicerestore_client_t* client)
+{
+	const char* timeout_env = getenv("IDEVICERESTORE_DFU_RECONNECT_TIMEOUT_MS");
+	unsigned long timeout_ms = client->macos_variant ? 60000UL : 10000UL;
+
+	if (timeout_env && timeout_env[0] != '\0') {
+		char* endptr = NULL;
+		unsigned long parsed = strtoul(timeout_env, &endptr, 10);
+		if (endptr && endptr[0] == '\0' && parsed >= 1000UL) {
+			timeout_ms = parsed;
+		}
+	}
+
+	return (unsigned int)timeout_ms;
+}
+
 int dfu_client_new(struct idevicerestore_client_t* client)
 {
 	irecv_client_t dfu = NULL;
@@ -444,6 +460,7 @@ int dfu_send_iboot_stage1_components(struct idevicerestore_client_t* client, pli
 int dfu_enter_recovery(struct idevicerestore_client_t* client, plist_t build_identity)
 {
 	int mode = 0;
+	unsigned int reconnect_timeout_ms = dfu_reconnect_timeout_ms(client);
 
 	if (dfu_client_new(client) < 0) {
 		logger(LL_ERROR, "Unable to connect to DFU device\n");
@@ -471,7 +488,7 @@ int dfu_enter_recovery(struct idevicerestore_client_t* client, plist_t build_ide
 	if (client->build_major > 8) {
 		/* reconnect */
 		logger(LL_DEBUG, "Waiting for device to disconnect...\n");
-		cond_wait_timeout(&client->device_event_cond, &client->device_event_mutex, 10000);
+		cond_wait_timeout(&client->device_event_cond, &client->device_event_mutex, reconnect_timeout_ms);
 		if (client->mode != MODE_UNKNOWN || (client->flags & FLAG_QUIT)) {
 			mutex_unlock(&client->device_event_mutex);
 			if (!(client->flags & FLAG_QUIT)) {
@@ -480,7 +497,7 @@ int dfu_enter_recovery(struct idevicerestore_client_t* client, plist_t build_ide
 			return -1;
 		}
 		logger(LL_DEBUG, "Waiting for device to reconnect...\n");
-		cond_wait_timeout(&client->device_event_cond, &client->device_event_mutex, 10000);
+		cond_wait_timeout(&client->device_event_cond, &client->device_event_mutex, reconnect_timeout_ms);
 		if ((client->mode != MODE_DFU && client->mode != MODE_RECOVERY) || (client->flags & FLAG_QUIT)) {
 			mutex_unlock(&client->device_event_mutex);
 			if (!(client->flags & FLAG_QUIT)) {
@@ -642,7 +659,7 @@ int dfu_enter_recovery(struct idevicerestore_client_t* client, plist_t build_ide
 	}
 
 	logger(LL_DEBUG, "Waiting for device to disconnect...\n");
-	cond_wait_timeout(&client->device_event_cond, &client->device_event_mutex, 10000);
+	cond_wait_timeout(&client->device_event_cond, &client->device_event_mutex, reconnect_timeout_ms);
 	if (client->mode != MODE_UNKNOWN || (client->flags & FLAG_QUIT)) {
 		mutex_unlock(&client->device_event_mutex);
 		if (!(client->flags & FLAG_QUIT)) {
@@ -651,7 +668,7 @@ int dfu_enter_recovery(struct idevicerestore_client_t* client, plist_t build_ide
 		return -1;
 	}
 	logger(LL_DEBUG, "Waiting for device to reconnect in recovery mode...\n");
-	cond_wait_timeout(&client->device_event_cond, &client->device_event_mutex, 10000);
+	cond_wait_timeout(&client->device_event_cond, &client->device_event_mutex, reconnect_timeout_ms);
 	if (client->mode != MODE_RECOVERY || (client->flags & FLAG_QUIT)) {
 		mutex_unlock(&client->device_event_mutex);
 		if (!(client->flags & FLAG_QUIT)) {
